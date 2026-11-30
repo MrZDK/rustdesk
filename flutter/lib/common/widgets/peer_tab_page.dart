@@ -137,53 +137,89 @@ class _PeerTabPageState extends State<PeerTabPage>
 
   Widget _createSwitchBar(BuildContext context) {
     final model = Provider.of<PeerTabModel>(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final trackColor =
+        isDark ? const Color(0xFF2C2C2E) : const Color(0xFFEFEFF4);
+    final selectedBg =
+        isDark ? const Color(0xFF48484A) : const Color(0xFFFFFFFF);
+    final hoverBg =
+        isDark ? const Color(0x14FFFFFF) : const Color(0x0D000000);
     var counter = -1;
-    return ReorderableListView(
-        buildDefaultDragHandles: false,
-        onReorder: model.reorder,
-        scrollDirection: Axis.horizontal,
-        physics: NeverScrollableScrollPhysics(),
-        children: model.visibleEnabledOrderedIndexs.map((t) {
-          final selected = model.currentTab == t;
-          final color = selected
-              ? MyTheme.tabbar(context).selectedTextColor
-              : MyTheme.tabbar(context).unSelectedTextColor
-            ?..withOpacity(0.5);
-          final hover = false.obs;
-          final deco = BoxDecoration(
-              color: Theme.of(context).colorScheme.background,
-              borderRadius: BorderRadius.circular(6));
-          final decoBorder = BoxDecoration(
-              border: Border(
-            bottom: BorderSide(width: 2, color: color!),
-          ));
-          counter += 1;
-          return ReorderableDragStartListener(
-              key: ValueKey(t),
-              index: counter,
-              child: Obx(() => Tooltip(
-                    preferBelow: false,
-                    message: model.tabTooltip(t),
-                    onTriggered: isMobile ? mobileShowTabVisibilityMenu : null,
-                    child: InkWell(
-                      child: Container(
-                        decoration: (hover.value
-                            ? (selected ? decoBorder : deco)
-                            : (selected ? decoBorder : null)),
-                        child: Icon(model.tabIcon(t), color: color)
-                            .paddingSymmetric(horizontal: 4),
-                      ).paddingSymmetric(horizontal: 4),
-                      onTap: isOptionFixed(kOptionPeerTabIndex)
-                          ? null
-                          : () async {
-                              await handleTabSelection(t);
-                              await bind.setLocalFlutterOption(
-                                  k: kOptionPeerTabIndex, v: t.toString());
-                            },
-                      onHover: (value) => hover.value = value,
-                    ),
-                  )));
-        }).toList());
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        height: 32,
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: trackColor,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: ReorderableListView(
+            shrinkWrap: true,
+            buildDefaultDragHandles: false,
+            onReorder: model.reorder,
+            scrollDirection: Axis.horizontal,
+            physics: NeverScrollableScrollPhysics(),
+            children: model.visibleEnabledOrderedIndexs.map((t) {
+              final selected = model.currentTab == t;
+              final color = selected
+                  ? Theme.of(context).colorScheme.primary
+                  : MyTheme.tabbar(context)
+                      .unSelectedTextColor
+                      ?.withOpacity(0.8);
+              final hover = false.obs;
+              counter += 1;
+              return ReorderableDragStartListener(
+                  key: ValueKey(t),
+                  index: counter,
+                  child: Obx(() => Tooltip(
+                        preferBelow: false,
+                        message: model.tabTooltip(t),
+                        onTriggered:
+                            isMobile ? mobileShowTabVisibilityMenu : null,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(7),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 140),
+                            curve: Curves.easeOut,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? selectedBg
+                                  : (hover.value
+                                      ? hoverBg
+                                      : Colors.transparent),
+                              borderRadius: BorderRadius.circular(7),
+                              boxShadow: selected
+                                  ? [
+                                      BoxShadow(
+                                        color: isDark
+                                            ? const Color(0x33000000)
+                                            : const Color(0x18000000),
+                                        blurRadius: 3,
+                                        offset: const Offset(0, 1),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Center(
+                              child: Icon(model.tabIcon(t),
+                                  size: 18, color: color),
+                            ),
+                          ),
+                          onTap: isOptionFixed(kOptionPeerTabIndex)
+                              ? null
+                              : () async {
+                                  await handleTabSelection(t);
+                                  await bind.setLocalFlutterOption(
+                                      k: kOptionPeerTabIndex, v: t.toString());
+                                },
+                          onHover: (value) => hover.value = value,
+                        ),
+                      )));
+            }).toList()),
+      ),
+    );
   }
 
   Widget _createPeersView() {

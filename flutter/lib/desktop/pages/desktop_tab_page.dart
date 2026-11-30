@@ -25,8 +25,8 @@ class DesktopTabPage extends StatefulWidget {
       tabController.add(TabInfo(
           key: kTabLabelSettingPage,
           label: kTabLabelSettingPage,
-          selectedIcon: Icons.build_sharp,
-          unselectedIcon: Icons.build_outlined,
+          selectedIcon: Icons.tune_rounded,
+          unselectedIcon: Icons.tune_rounded,
           page: DesktopSettingPage(
             key: const ValueKey(kTabLabelSettingPage),
             initialTabkey: initialPage,
@@ -46,7 +46,7 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
     tabController.add(TabInfo(
         key: kTabLabelHomePage,
         label: kTabLabelHomePage,
-        selectedIcon: Icons.home_sharp,
+        selectedIcon: Icons.home_rounded,
         unselectedIcon: Icons.home_outlined,
         closable: false,
         page: DesktopHomePage(
@@ -96,13 +96,29 @@ class _DesktopTabPageState extends State<DesktopTabPage> {
             backgroundColor: Theme.of(context).colorScheme.background,
             body: DesktopTab(
               controller: tabController,
+              showTitle: true,
               tail: Offstage(
                 offstage: bind.isIncomingOnly() || bind.isDisableSettings(),
-                child: ActionIcon(
-                  message: 'Settings',
-                  icon: IconFont.menu,
-                  onTap: DesktopTabPage.onAddSetting,
-                  isClose: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: Tooltip(
+                    message: translate('Settings'),
+                    waitDuration: const Duration(milliseconds: 600),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(7),
+                      hoverColor: Theme.of(context).hoverColor,
+                      onTap: DesktopTabPage.onAddSetting,
+                      child: SizedBox(
+                        width: 28,
+                        height: 26,
+                        child: Icon(
+                          Icons.settings_outlined,
+                          size: 16,
+                          color: MyTheme.tabbar(context).unSelectedIconColor,
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
             )));

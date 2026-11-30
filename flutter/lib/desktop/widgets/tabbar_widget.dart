@@ -26,6 +26,9 @@ const double _kIconSize = 18;
 const double _kDividerIndent = 10;
 const double _kActionIconSize = 12;
 
+double _tabBarHeightFor(DesktopTabType tabType) =>
+    tabType == DesktopTabType.main ? kDesktopMainTabBarHeight : _kTabBarHeight;
+
 class TabInfo {
   final String key; // Notice: cm use client_id.toString() as key
   final String label;
@@ -528,13 +531,13 @@ class _DesktopTabState extends State<DesktopTab>
         if (stateGlobal.showTabBar.isTrue &&
             !(kUseCompatibleUiMode && isHideSingleItem())) {
           final showBottomDivider = _showTabBarBottomDivider(tabType);
+          final barHeight = _tabBarHeightFor(tabType);
           return SizedBox(
-            height: _kTabBarHeight,
+            height: barHeight,
             child: Column(
               children: [
                 SizedBox(
-                  height:
-                      showBottomDivider ? _kTabBarHeight - 1 : _kTabBarHeight,
+                  height: showBottomDivider ? barHeight - 1 : barHeight,
                   child: _buildBar(),
                 ),
                 if (showBottomDivider)
@@ -607,8 +610,19 @@ class _DesktopTabState extends State<DesktopTab>
 
   Widget _buildBar() {
     final isIncomingHomePage = bind.isIncomingOnly() && isInHomePage();
+    final useAppleMainBar =
+        tabType == DesktopTabType.main && !kUseCompatibleUiMode;
     return Row(
       children: [
+        if (useAppleMainBar && !isMacOS)
+          _MacTrafficLightControls(
+            isMainWindow: isMainWindow,
+            showMinimize: showMinimize,
+            showMaximize: showMaximize,
+            showClose: showClose,
+            disableMaximize: isIncomingHomePage,
+            onClose: onWindowCloseButton,
+          ),
         Expanded(
             child: GestureDetector(
                 // custom double tap handler
@@ -645,21 +659,32 @@ class _DesktopTabState extends State<DesktopTab>
                           width: 78,
                         )),
                     Offstage(
-                      offstage: kUseCompatibleUiMode || isMacOS,
+                      offstage: kUseCompatibleUiMode || (isMacOS && !useAppleMainBar),
                       child: Row(children: [
                         Offstage(
                           offstage: !showLogo,
-                          child: loadIcon(16),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: loadIcon(16),
+                          ),
                         ),
                         Offstage(
                             offstage: !showTitle,
-                            child: const Text(
-                              "RustDesk",
-                              style: TextStyle(fontSize: 13),
-                            ).marginOnly(left: 2))
+                            child: Text(
+                              kBrandAppName,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: -0.2,
+                                color: Theme.of(context)
+                                    .textTheme
+                                    .titleLarge
+                                    ?.color,
+                              ),
+                            ).marginOnly(left: 7))
                       ]).marginOnly(
-                        left: 5,
-                        right: 10,
+                        left: useAppleMainBar ? 8 : 5,
+                        right: 12,
                       ),
                     ),
                     Expanded(
@@ -701,13 +726,174 @@ class _DesktopTabState extends State<DesktopTab>
           tabController: controller,
           invisibleTabKeys: invisibleTabKeys,
           tail: tail,
-          showMinimize: showMinimize,
-          showMaximize: showMaximize,
-          showClose: showClose,
+          showMinimize: useAppleMainBar ? false : showMinimize,
+          showMaximize: useAppleMainBar ? false : showMaximize,
+          showClose: useAppleMainBar ? false : showClose,
           onClose: onWindowCloseButton,
           labelGetter: labelGetter,
         ).paddingOnly(left: 10)
       ],
+    );
+  }
+}
+
+class _MacTrafficLightControls extends StatefulWidget {
+  final bool isMainWindow;
+  final bool showMinimize;
+  final bool showMaximize;
+  final bool showClose;
+  final bool disableMaximize;
+  final Future<bool> Function()? onClose;
+
+  const _MacTrafficLightControls({
+    required this.isMainWindow,
+    required this.showMinimize,
+    required this.showMaximize,
+    required this.showClose,
+    required this.disableMaximize,
+    this.onClose,
+  });
+
+  @override
+  State<_MacTrafficLightControls> createState() =>
+      _MacTrafficLightControlsState();
+}
+
+class _MacTrafficLightControlsState extends State<_MacTrafficLightControls> {
+  bool _groupHovered = false;
+
+  Future<void> _handleClose() async {
+    final res = await widget.onClose?.call() ?? true;
+    if (res) {
+      Future.delayed(Duration.zero, () async {
+        if (widget.isMainWindow) {
+          await windowManager.close();
+        } else {
+          await WindowController.fromWindowId(kWindowId!).close();
+        }
+      });
+    }
+  }
+
+  void _handleMinimize() {
+    if (widget.isMainWindow) {
+      windowManager.minimize();
+    } else {
+      WindowController.fromWindowId(kWindowId!).minimize();
+    }
+  }
+
+  void _handleMaximize() {
+    if (widget.disableMaximize) return;
+    toggleMaximize(widget.isMainWindow).then((maximize) {
+      stateGlobal.setMaximized(maximize);
+    });
+  }
+
+  Widget _buildDot({
+    required Color fillColor,
+    required Color borderColor,
+    required Color iconColor,
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onTap,
+    required bool isFocused,
+    required bool isDark,
+  }) {
+    final inactiveColor =
+        isDark ? const Color(0xFF48484A) : const Color(0xFFD2D2D7);
+    final active = _groupHovered || isFocused;
+    final enabled = onTap != null;
+    final effectiveFill =
+        !enabled ? inactiveColor : (active ? fillColor : inactiveColor);
+    final effectiveBorder =
+        !enabled ? inactiveColor : (active ? borderColor : inactiveColor);
+
+    return Tooltip(
+      message: translate(tooltip),
+      waitDuration: const Duration(milliseconds: 700),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          width: 12,
+          height: 12,
+          decoration: BoxDecoration(
+            color: effectiveFill,
+            shape: BoxShape.circle,
+            border: Border.all(color: effectiveBorder, width: 0.5),
+          ),
+          child: (_groupHovered && enabled)
+              ? Center(
+                  child: Icon(
+                    icon,
+                    size: 8.5,
+                    color: iconColor,
+                  ),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _groupHovered = true),
+      onExit: (_) => setState(() => _groupHovered = false),
+      child: Obx(() {
+        final isFocused = stateGlobal.isFocused.value;
+        final isMaximized = stateGlobal.isMaximized.value;
+        return Padding(
+          padding: const EdgeInsets.only(left: 14, right: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.showClose)
+                _buildDot(
+                  fillColor: const Color(0xFFFF5F57),
+                  borderColor: const Color(0xFFE0443E),
+                  iconColor: const Color(0xFF4D0000),
+                  icon: Icons.close_rounded,
+                  tooltip: 'Close',
+                  onTap: _handleClose,
+                  isFocused: isFocused,
+                  isDark: isDark,
+                ),
+              if (widget.showMinimize) ...[
+                const SizedBox(width: 8),
+                _buildDot(
+                  fillColor: const Color(0xFFFEBC2E),
+                  borderColor: const Color(0xFFDEA123),
+                  iconColor: const Color(0xFF5A3B00),
+                  icon: Icons.remove_rounded,
+                  tooltip: 'Minimize',
+                  onTap: _handleMinimize,
+                  isFocused: isFocused,
+                  isDark: isDark,
+                ),
+              ],
+              if (widget.showMaximize) ...[
+                const SizedBox(width: 8),
+                _buildDot(
+                  fillColor: const Color(0xFF28C840),
+                  borderColor: const Color(0xFF1AAB29),
+                  iconColor: const Color(0xFF004D00),
+                  icon: isMaximized
+                      ? Icons.close_fullscreen_rounded
+                      : Icons.open_in_full_rounded,
+                  tooltip: isMaximized ? 'Restore' : 'Maximize',
+                  onTap: widget.disableMaximize ? null : _handleMaximize,
+                  isFocused: isFocused,
+                  isDark: isDark,
+                ),
+              ],
+            ],
+          ),
+        );
+      }),
     );
   }
 }
@@ -1159,6 +1345,72 @@ class _TabState extends State<_Tab> with RestorationMixin {
     bool showDivider =
         widget.index != widget.selected - 1 && widget.index != widget.selected;
     RxBool hover = restoreHover.value.obs;
+    final isAppleMainTab = widget.tabType == DesktopTabType.main;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    if (isAppleMainTab) {
+      return Obx(() {
+        final bg = isSelected
+            ? (isDark ? MyTheme.appleSurfaceDark : MyTheme.appleSurfaceLight)
+            : (hover.value
+                ? (isDark
+                    ? const Color(0x14FFFFFF)
+                    : const Color(0x0D000000))
+                : Colors.transparent);
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 3),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(7),
+            onHover: (value) {
+              hover.value = value;
+              restoreHover.value = value;
+            },
+            onTap: () => widget.onTap(),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
+              curve: Curves.easeOut,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(7),
+                border: isSelected
+                    ? Border.all(
+                        color: isDark
+                            ? MyTheme.appleHairlineDark
+                            : MyTheme.appleHairlineLight,
+                        width: 0.8,
+                      )
+                    : null,
+                boxShadow: isSelected
+                    ? [
+                        BoxShadow(
+                          color: isDark
+                              ? const Color(0x28000000)
+                              : const Color(0x12000000),
+                          blurRadius: 3,
+                          offset: const Offset(0, 1),
+                        ),
+                      ]
+                    : null,
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _buildTabContent(),
+                  if (widget.closable)
+                    _CloseButton(
+                      visible: hover.value,
+                      tabSelected: isSelected,
+                      onClose: () => widget.onClose(),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      });
+    }
+
     return Ink(
       child: InkWell(
         onHover: (value) {
@@ -1186,8 +1438,8 @@ class _TabState extends State<_Tab> with RestorationMixin {
                   SizedBox(
                       // _kTabBarHeight also displays normally
                       height: _showTabBarBottomDivider(widget.tabType)
-                          ? _kTabBarHeight - 1
-                          : _kTabBarHeight,
+                          ? _tabBarHeightFor(widget.tabType) - 1
+                          : _tabBarHeightFor(widget.tabType),
                       child: Row(
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
@@ -1470,27 +1722,27 @@ class TabbarTheme extends ThemeExtension<TabbarTheme> {
 
   static const light = TabbarTheme(
       selectedTabIconColor: MyTheme.accent,
-      unSelectedTabIconColor: Color.fromARGB(255, 162, 203, 241),
-      selectedTextColor: Colors.black,
-      unSelectedTextColor: Color.fromARGB(255, 112, 112, 112),
-      selectedIconColor: Color.fromARGB(255, 26, 26, 26),
-      unSelectedIconColor: Color.fromARGB(255, 96, 96, 96),
-      dividerColor: Color.fromARGB(255, 238, 238, 238),
-      hoverColor: Colors.white54,
-      closeHoverColor: Colors.white,
-      selectedTabBackgroundColor: Colors.white54);
+      unSelectedTabIconColor: Color(0xFF8E8E93),
+      selectedTextColor: Color(0xFF1D1D1F),
+      unSelectedTextColor: Color(0xFF6E6E73),
+      selectedIconColor: Color(0xFF1D1D1F),
+      unSelectedIconColor: Color(0xFF6E6E73),
+      dividerColor: Color(0x18000000),
+      hoverColor: Color(0x0F000000),
+      closeHoverColor: Color(0x1A000000),
+      selectedTabBackgroundColor: Color(0xFFFFFFFF));
 
   static const dark = TabbarTheme(
-      selectedTabIconColor: MyTheme.accent,
-      unSelectedTabIconColor: Color.fromARGB(255, 30, 65, 98),
-      selectedTextColor: Colors.white,
-      unSelectedTextColor: Color.fromARGB(255, 192, 192, 192),
-      selectedIconColor: Color.fromARGB(255, 192, 192, 192),
-      unSelectedIconColor: Color.fromARGB(255, 255, 255, 255),
-      dividerColor: Color.fromARGB(255, 64, 64, 64),
-      hoverColor: Colors.black26,
-      closeHoverColor: Colors.black,
-      selectedTabBackgroundColor: Colors.black26);
+      selectedTabIconColor: MyTheme.accentDark,
+      unSelectedTabIconColor: Color(0xFF8E8E93),
+      selectedTextColor: Color(0xFFF5F5F7),
+      unSelectedTextColor: Color(0xFF98989D),
+      selectedIconColor: Color(0xFFF5F5F7),
+      unSelectedIconColor: Color(0xFFAEAEB2),
+      dividerColor: Color(0x22FFFFFF),
+      hoverColor: Color(0x14FFFFFF),
+      closeHoverColor: Color(0x26FFFFFF),
+      selectedTabBackgroundColor: Color(0xFF2C2C2E));
 
   @override
   ThemeExtension<TabbarTheme> copyWith({

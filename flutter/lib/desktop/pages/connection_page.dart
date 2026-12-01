@@ -15,6 +15,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 
 import '../../common.dart';
+import '../../common/bzw_auth.dart';
 import '../../common/formatter/id_formatter.dart';
 import '../../common/widgets/peer_tab_page.dart';
 import '../../common/widgets/autocomplete.dart';
@@ -320,14 +321,20 @@ class _ConnectionPageState extends State<ConnectionPage>
     return Column(
       children: [
         Expanded(
-            child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _buildRemoteIDTextField(context).marginOnly(top: 20, right: 20),
-            const SizedBox(height: 18),
-            Expanded(child: PeerTabPage()),
-          ],
-        ).paddingOnly(left: 20.0)),
+          child: Obx(() {
+            if (!BzwAuthController.to.isLoggedIn.value) {
+              return const BzwControlledOnlyView();
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildRemoteIDTextField(context).marginOnly(top: 20, right: 20),
+                const SizedBox(height: 18),
+                Expanded(child: PeerTabPage()),
+              ],
+            ).paddingOnly(left: 20.0);
+          }),
+        ),
         if (!isOutgoingOnly) const Divider(height: 1),
         if (!isOutgoingOnly) OnlineStatusWidget()
       ],

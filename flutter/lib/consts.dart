@@ -10,6 +10,10 @@ const int kMaxVirtualDisplayCount = 4;
 const int kAllVirtualDisplay = -1;
 
 const String kBrandAppName = 'BZW Desk';
+const String kBzwAuthServerUrl = '__BZW_AUTH_SERVER_URL__';
+const int kBzwAuthDefaultPort = 21114;
+const String kOptionBzwAuthToken = 'bzw-auth-token';
+const String kOptionBzwAuthUser = 'bzw-auth-user';
 const double kDesktopMainTabBarHeight = 38.0;
 const double kDesktopRemoteTabBarHeight = 28.0;
 const int kInvalidWindowId = -1;

@@ -29,6 +29,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 
 import '../consts.dart';
+import 'common/bzw_auth.dart';
 import 'common/widgets/overlay.dart';
 import 'mobile/pages/file_manager_page.dart';
 import 'mobile/pages/remote_page.dart';
@@ -2621,6 +2622,16 @@ connectMainDesktop(String id,
     String? connToken,
     bool? isSharedPassword,
     String loginMethod = ''}) async {
+  if (isDesktop &&
+      desktopType == DesktopType.main &&
+      !BzwAuthController.to.isLoggedIn.value) {
+    showToast('请先登录账号后再发起远程控制');
+    final ctx = globalKey.currentContext;
+    if (ctx != null) {
+      showBzwLoginDialog(ctx);
+    }
+    return;
+  }
   if (isFileTransfer) {
     await rustDeskWinManager.newFileTransfer(id,
         loginMethod: loginMethod,
@@ -2675,6 +2686,13 @@ connect(BuildContext context, String id,
     bool? isSharedPassword,
     String loginMethod = ''}) async {
   if (id == '') return;
+  if (isDesktop &&
+      desktopType == DesktopType.main &&
+      !BzwAuthController.to.isLoggedIn.value) {
+    showToast('请先登录账号后再发起远程控制');
+    showBzwLoginDialog(context);
+    return;
+  }
   if (!isDesktop || desktopType == DesktopType.main) {
     try {
       if (Get.isRegistered<IDTextEditingController>()) {

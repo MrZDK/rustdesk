@@ -94,6 +94,18 @@ jobs:
               print("Injected built-in RS_PUB_KEY from secret.")
 
           cfg_path.write_text(content, encoding="utf-8")
+
+          if server:
+              consts_path = pathlib.Path("flutter/lib/consts.dart")
+              consts_content = consts_path.read_text(encoding="utf-8")
+              auth_host = server.split(":")[0]
+              auth_url = f"http://{auth_host}:21114"
+              if "__BZW_AUTH_SERVER_URL__" in consts_content:
+                  consts_path.write_text(
+                      consts_content.replace("__BZW_AUTH_SERVER_URL__", auth_url, 1),
+                      encoding="utf-8",
+                  )
+                  print("Injected built-in BZW Auth URL from secret.")
           PY
 
       - name: Restore bridge files

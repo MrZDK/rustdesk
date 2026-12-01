@@ -75,8 +75,7 @@ class DesktopSettingPage extends StatefulWidget {
         bind.mainGetBuildinOption(key: kOptionHideNetworkSetting) != 'Y')
       SettingsTabKey.network,
     if (!bind.isIncomingOnly()) SettingsTabKey.display,
-    if (!bind.isDisableAccount()) SettingsTabKey.account,
-    // Hidden for BZW Desk: Printer and About tabs.
+    // Hidden for BZW Desk: Account, Printer, and About tabs.
   ];
 
   DesktopSettingPage({Key? key, required this.initialTabkey}) : super(key: key);

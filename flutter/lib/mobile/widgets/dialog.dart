@@ -7,6 +7,7 @@ import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:get/get.dart';
 
 import '../../common.dart';
+import '../../common/bzw_auth.dart';
 import '../../models/platform_model.dart';
 
 void _showSuccess() {
@@ -56,6 +57,10 @@ void setTemporaryPasswordLengthDialog(
 
 void showServerSettings(OverlayDialogManager dialogManager,
     void Function(VoidCallback) setState) async {
+  if (isDesktop && !BzwAuthController.to.isAdmin) {
+    showToast('仅管理员可修改 ID/中继服务器配置');
+    return;
+  }
   Map<String, dynamic> options = {};
   try {
     options = jsonDecode(await bind.mainGetOptions());
@@ -70,6 +75,10 @@ void showServerSettingsWithValue(
     ServerConfig serverConfig,
     OverlayDialogManager dialogManager,
     void Function(VoidCallback)? upSetState) async {
+  if (isDesktop && !BzwAuthController.to.isAdmin) {
+    showToast('仅管理员可修改 ID/中继服务器配置');
+    return;
+  }
   const labelWidth = 120.0;
   const labelSpacing = 8.0;
   var isInProgress = false;

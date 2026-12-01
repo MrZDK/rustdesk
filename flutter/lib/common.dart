@@ -2622,15 +2622,10 @@ connectMainDesktop(String id,
     String? connToken,
     bool? isSharedPassword,
     String loginMethod = ''}) async {
-  if (isDesktop &&
-      desktopType == DesktopType.main &&
-      !BzwAuthController.to.isLoggedIn.value) {
-    showToast('请先登录账号后再发起远程控制');
-    final ctx = globalKey.currentContext;
-    if (ctx != null) {
-      showBzwLoginDialog(ctx);
-    }
-    return;
+  if (isDesktop && desktopType == DesktopType.main) {
+    final ok = await BzwAuthController.to
+        .ensureCanControl(globalKey.currentContext);
+    if (!ok) return;
   }
   if (isFileTransfer) {
     await rustDeskWinManager.newFileTransfer(id,
@@ -2686,12 +2681,9 @@ connect(BuildContext context, String id,
     bool? isSharedPassword,
     String loginMethod = ''}) async {
   if (id == '') return;
-  if (isDesktop &&
-      desktopType == DesktopType.main &&
-      !BzwAuthController.to.isLoggedIn.value) {
-    showToast('请先登录账号后再发起远程控制');
-    showBzwLoginDialog(context);
-    return;
+  if (isDesktop && desktopType == DesktopType.main) {
+    final ok = await BzwAuthController.to.ensureCanControl(context);
+    if (!ok) return;
   }
   if (!isDesktop || desktopType == DesktopType.main) {
     try {

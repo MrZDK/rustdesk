@@ -8,6 +8,36 @@ import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:get/get.dart';
 import 'package:http/http.dart' as http;
 
+enum _VerifyStatus { valid, invalid, unreachable }
+
+class _VerifyResult {
+  final _VerifyStatus status;
+  final String username;
+  final String role;
+  final int expiresAt;
+  final String error;
+
+  const _VerifyResult({
+    required this.status,
+    this.username = '',
+    this.role = 'user',
+    this.expiresAt = 0,
+    this.error = '',
+  });
+}
+
+int _parseInt(dynamic val, [int fallback = 0]) {
+  if (val is int) return val;
+  if (val is num) return val.toInt();
+  if (val is String) return int.tryParse(val) ?? fallback;
+  return fallback;
+}
+
+String _normalizeRole(dynamic val) {
+  final s = (val ?? '').toString().trim().toLowerCase();
+  return s == 'admin' ? 'admin' : 'user';
+}
+
 class BzwAuthController extends GetxController {
   static BzwAuthController get to {
     if (!Get.isRegistered<BzwAuthController>()) {
@@ -18,11 +48,28 @@ class BzwAuthController extends GetxController {
 
   final RxBool isLoggedIn = false.obs;
   final RxBool isChecking = false.obs;
+  final RxBool isOfflineGrace = false.obs;
   final RxString username = ''.obs;
+  final RxString role = 'user'.obs;
   final RxString token = ''.obs;
+
+  int _expiresAt = 0;
+  DateTime? _lastVerifyAt;
+  int lastLoginEvicted = 0;
 
   bool _startupHandled = false;
   bool _dialogOpen = false;
+
+  bool get isAdmin {
+    final logged = isLoggedIn.value;
+    final r = role.value;
+    return logged && r == 'admin';
+  }
+
+  bool _hasValidLocalGrace(int expiresAtSec) {
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    return expiresAtSec > nowSec;
+  }
 
   Future<String> resolveAuthBaseUrl() async {
     if (kBzwAuthServerUrl.startsWith('http://') ||
@@ -46,6 +93,21 @@ class BzwAuthController extends GetxController {
     return '';
   }
 
+  Future<void> _persistLocalSession({
+    required String tok,
+    required String user,
+    required String userRole,
+    required int expiresAtSec,
+  }) async {
+    try {
+      await bind.setLocalFlutterOption(k: kOptionBzwAuthToken, v: tok);
+      await bind.setLocalFlutterOption(k: kOptionBzwAuthUser, v: user);
+      await bind.setLocalFlutterOption(k: kOptionBzwAuthRole, v: userRole);
+      await bind.setLocalFlutterOption(
+          k: kOptionBzwAuthExpires, v: expiresAtSec.toString());
+    } catch (_) {}
+  }
+
   Future<void> initAndPromptOnStartup(BuildContext context) async {
     if (_startupHandled || !isDesktop || desktopType != DesktopType.main) {
       return;
@@ -54,18 +116,61 @@ class BzwAuthController extends GetxController {
 
     final savedToken = bind.getLocalFlutterOption(k: kOptionBzwAuthToken).trim();
     final savedUser = bind.getLocalFlutterOption(k: kOptionBzwAuthUser).trim();
+    final savedRole =
+        _normalizeRole(bind.getLocalFlutterOption(k: kOptionBzwAuthRole));
+    final savedExpires = int.tryParse(
+            bind.getLocalFlutterOption(k: kOptionBzwAuthExpires).trim()) ??
+        0;
 
     if (savedToken.isNotEmpty) {
       isChecking.value = true;
-      final verifiedUser = await _verifyToken(savedToken);
+      final res =
+          await _verifyToken(savedToken, timeout: const Duration(seconds: 5));
       isChecking.value = false;
-      if (verifiedUser != null) {
+
+      if (res.status == _VerifyStatus.valid) {
+        final resolvedUser =
+            res.username.isNotEmpty ? res.username : savedUser;
+        final resolvedRole = _normalizeRole(res.role);
+        final resolvedExpires = res.expiresAt > 0
+            ? res.expiresAt
+            : (savedExpires > 0
+                ? savedExpires
+                : (DateTime.now().millisecondsSinceEpoch ~/ 1000) +
+                    7 * 24 * 3600);
         token.value = savedToken;
-        username.value = verifiedUser.isNotEmpty ? verifiedUser : savedUser;
+        username.value = resolvedUser;
+        role.value = resolvedRole;
+        _expiresAt = resolvedExpires;
+        _lastVerifyAt = DateTime.now();
+        isOfflineGrace.value = false;
         isLoggedIn.value = true;
+        await _persistLocalSession(
+          tok: savedToken,
+          user: resolvedUser,
+          userRole: resolvedRole,
+          expiresAtSec: resolvedExpires,
+        );
         return;
+      } else if (res.status == _VerifyStatus.unreachable) {
+        if (_hasValidLocalGrace(savedExpires)) {
+          token.value = savedToken;
+          username.value = savedUser;
+          role.value = savedRole;
+          _expiresAt = savedExpires;
+          _lastVerifyAt = DateTime.now();
+          isOfflineGrace.value = true;
+          isLoggedIn.value = true;
+          showToast('认证服务器暂不可达，已启用本地宽限模式');
+          return;
+        } else {
+          await _clearLocalSession();
+        }
       } else {
         await _clearLocalSession();
+        if (res.error.isNotEmpty) {
+          showToast(res.error);
+        }
       }
     }
 
@@ -75,9 +180,97 @@ class BzwAuthController extends GetxController {
     }
   }
 
-  Future<String?> _verifyToken(String tok) async {
+  Future<void> refreshSessionInBackground() async {
+    if (!isLoggedIn.value || token.value.isEmpty) return;
+    final res =
+        await _verifyToken(token.value, timeout: const Duration(seconds: 3));
+    if (res.status == _VerifyStatus.valid) {
+      final resolvedRole = _normalizeRole(res.role);
+      final resolvedExpires = res.expiresAt > 0 ? res.expiresAt : _expiresAt;
+      role.value = resolvedRole;
+      _expiresAt = resolvedExpires;
+      _lastVerifyAt = DateTime.now();
+      isOfflineGrace.value = false;
+      await _persistLocalSession(
+        tok: token.value,
+        user: username.value,
+        userRole: resolvedRole,
+        expiresAtSec: resolvedExpires,
+      );
+    } else if (res.status == _VerifyStatus.invalid) {
+      await _clearLocalSession();
+      showToast(res.error.isNotEmpty ? res.error : '登录已失效或已在其他设备登录，请重新登录');
+    } else if (res.status == _VerifyStatus.unreachable) {
+      if (_hasValidLocalGrace(_expiresAt)) {
+        isOfflineGrace.value = true;
+      } else {
+        await _clearLocalSession();
+      }
+    }
+  }
+
+  Future<bool> ensureCanControl(BuildContext? context) async {
+    if (!isLoggedIn.value || token.value.isEmpty) {
+      showToast('请先登录账号后再发起远程控制');
+      if (context != null && context.mounted) {
+        showBzwLoginDialog(context);
+      }
+      return false;
+    }
+
+    final now = DateTime.now();
+    if (_lastVerifyAt != null &&
+        now.difference(_lastVerifyAt!) < const Duration(seconds: 20)) {
+      return true;
+    }
+
+    final res =
+        await _verifyToken(token.value, timeout: const Duration(seconds: 3));
+    if (res.status == _VerifyStatus.valid) {
+      final resolvedRole = _normalizeRole(res.role);
+      final resolvedExpires = res.expiresAt > 0 ? res.expiresAt : _expiresAt;
+      role.value = resolvedRole;
+      _expiresAt = resolvedExpires;
+      _lastVerifyAt = DateTime.now();
+      isOfflineGrace.value = false;
+      await _persistLocalSession(
+        tok: token.value,
+        user: res.username.isNotEmpty ? res.username : username.value,
+        userRole: resolvedRole,
+        expiresAtSec: resolvedExpires,
+      );
+      return true;
+    } else if (res.status == _VerifyStatus.invalid) {
+      await _clearLocalSession();
+      showToast(res.error.isNotEmpty ? res.error : '登录已失效或已在其他设备登录，请重新登录');
+      if (context != null && context.mounted) {
+        showBzwLoginDialog(context);
+      }
+      return false;
+    } else {
+      // Server temporarily unreachable: allow local grace if token has not expired
+      if (_hasValidLocalGrace(_expiresAt)) {
+        isOfflineGrace.value = true;
+        _lastVerifyAt = DateTime.now();
+        return true;
+      }
+      await _clearLocalSession();
+      showToast('本地登录凭证已过期，请连接网络后重新登录');
+      if (context != null && context.mounted) {
+        showBzwLoginDialog(context);
+      }
+      return false;
+    }
+  }
+
+  Future<_VerifyResult> _verifyToken(
+    String tok, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
     final baseUrl = await resolveAuthBaseUrl();
-    if (baseUrl.isEmpty) return null;
+    if (baseUrl.isEmpty) {
+      return const _VerifyResult(status: _VerifyStatus.unreachable);
+    }
     try {
       final resp = await http
           .post(
@@ -88,15 +281,34 @@ class BzwAuthController extends GetxController {
             },
             body: jsonEncode({'token': tok}),
           )
-          .timeout(const Duration(seconds: 5));
-      if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body) as Map<String, dynamic>;
-        if (data['ok'] == true) {
-          return (data['username'] ?? '').toString();
+          .timeout(timeout);
+
+      Map<String, dynamic> data = {};
+      try {
+        final decoded = jsonDecode(resp.body);
+        if (decoded is Map<String, dynamic>) {
+          data = decoded;
         }
+      } catch (_) {}
+
+      if (resp.statusCode == 200 && data['ok'] == true) {
+        return _VerifyResult(
+          status: _VerifyStatus.valid,
+          username: (data['username'] ?? '').toString(),
+          role: _normalizeRole(data['role']),
+          expiresAt: _parseInt(data['expires_at']),
+        );
       }
-    } catch (_) {}
-    return null;
+      if (resp.statusCode == 401 || resp.statusCode == 403) {
+        return _VerifyResult(
+          status: _VerifyStatus.invalid,
+          error: (data['error'] ?? '').toString(),
+        );
+      }
+      return const _VerifyResult(status: _VerifyStatus.unreachable);
+    } catch (_) {
+      return const _VerifyResult(status: _VerifyStatus.unreachable);
+    }
   }
 
   Future<String?> login(String user, String password) async {
@@ -127,14 +339,27 @@ class BzwAuthController extends GetxController {
       if (resp.statusCode == 200 && data['ok'] == true) {
         final newToken = (data['token'] ?? '').toString();
         final respUser = (data['username'] ?? u).toString();
+        final respRole = _normalizeRole(data['role']);
+        final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+        final respExpires =
+            _parseInt(data['expires_at'], nowSec + 7 * 24 * 3600);
+        lastLoginEvicted = _parseInt(data['evicted']);
         if (newToken.isEmpty) {
           return '服务器未返回有效登录凭证';
         }
         token.value = newToken;
         username.value = respUser;
+        role.value = respRole;
+        _expiresAt = respExpires;
+        _lastVerifyAt = DateTime.now();
+        isOfflineGrace.value = false;
         isLoggedIn.value = true;
-        await bind.setLocalFlutterOption(k: kOptionBzwAuthToken, v: newToken);
-        await bind.setLocalFlutterOption(k: kOptionBzwAuthUser, v: respUser);
+        await _persistLocalSession(
+          tok: newToken,
+          user: respUser,
+          userRole: respRole,
+          expiresAtSec: respExpires,
+        );
         return null;
       }
       final errMsg = (data['error'] ?? '').toString();
@@ -171,10 +396,16 @@ class BzwAuthController extends GetxController {
   Future<void> _clearLocalSession() async {
     token.value = '';
     username.value = '';
+    role.value = 'user';
+    _expiresAt = 0;
+    _lastVerifyAt = null;
+    isOfflineGrace.value = false;
     isLoggedIn.value = false;
     try {
       await bind.setLocalFlutterOption(k: kOptionBzwAuthToken, v: '');
       await bind.setLocalFlutterOption(k: kOptionBzwAuthUser, v: '');
+      await bind.setLocalFlutterOption(k: kOptionBzwAuthRole, v: '');
+      await bind.setLocalFlutterOption(k: kOptionBzwAuthExpires, v: '');
     } catch (_) {}
   }
 
@@ -243,7 +474,11 @@ class _BzwLoginDialogState extends State<_BzwLoginDialog> {
     if (!mounted) return;
     if (err == null) {
       Navigator.of(context).pop();
-      showToast('登录成功，已解锁远程控制');
+      if (BzwAuthController.to.lastLoginEvicted > 0) {
+        showToast('登录成功（已自动下线较早登录的设备）');
+      } else {
+        showToast('登录成功，已解锁远程控制');
+      }
     } else {
       setState(() {
         _loading = false;
@@ -579,6 +814,8 @@ class BzwAccountStatusCard extends StatelessWidget {
     return Obx(() {
       final loggedIn = BzwAuthController.to.isLoggedIn.value;
       final user = BzwAuthController.to.username.value;
+      final isAdmin = BzwAuthController.to.isAdmin;
+      final grace = BzwAuthController.to.isOfflineGrace.value;
       return Container(
         margin: const EdgeInsets.fromLTRB(14, 8, 14, 14),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -594,7 +831,9 @@ class BzwAccountStatusCard extends StatelessWidget {
               height: 8,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: loggedIn ? MyTheme.appleGreen : MyTheme.darkGray,
+                color: loggedIn
+                    ? (grace ? MyTheme.appleOrange : MyTheme.appleGreen)
+                    : MyTheme.darkGray,
               ),
             ),
             const SizedBox(width: 9),
@@ -603,18 +842,47 @@ class BzwAccountStatusCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(
-                    loggedIn ? (user.isNotEmpty ? user : '已登录') : '未登录',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: titleColor,
-                    ),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          loggedIn ? (user.isNotEmpty ? user : '已登录') : '未登录',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: titleColor,
+                          ),
+                        ),
+                      ),
+                      if (loggedIn) ...[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: isAdmin
+                                ? accent.withOpacity(isDark ? 0.25 : 0.12)
+                                : hairline,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            isAdmin ? '管理员' : '普通用户',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w500,
+                              color: isAdmin ? accent : secondaryColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                   Text(
-                    loggedIn ? '可控制 & 被控' : '仅被控模式',
+                    loggedIn
+                        ? (grace ? '本地宽限 · 可控制 & 被控' : '可控制 & 被控')
+                        : '仅被控模式',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

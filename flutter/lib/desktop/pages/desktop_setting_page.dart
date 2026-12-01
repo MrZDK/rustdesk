@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/bzw_auth.dart';
 import 'package:flutter_hbb/common/widgets/audio_input.dart';
 import 'package:flutter_hbb/common/widgets/setting_widgets.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -1808,6 +1809,14 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
   final scrollController = ScrollController();
 
   @override
+  void initState() {
+    super.initState();
+    if (isDesktop) {
+      BzwAuthController.to.refreshSessionInBackground();
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     super.build(context);
     return ListView(controller: scrollController, children: [
@@ -1844,7 +1853,9 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
       Widget? trailing,
       bool showTooltip = false,
       String tooltipMessage = '',
+      bool? enabled,
     }) {
+      final isEnabled = (enabled ?? true) && !locked;
       final titleWidget = showTooltip
           ? Row(
               children: [
@@ -1878,10 +1889,13 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
             );
 
       return ListTile(
-        leading: Icon(icon, color: _accentColor),
+        leading: Icon(
+          icon,
+          color: isEnabled ? _accentColor : Theme.of(context).disabledColor,
+        ),
         title: titleWidget,
-        enabled: !locked,
-        onTap: onTap,
+        enabled: isEnabled,
+        onTap: isEnabled ? onTap : null,
         trailing: trailing,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(10),
@@ -1921,11 +1935,41 @@ class _NetworkState extends State<_Network> with AutomaticKeepAliveClientMixin {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (!hideServer)
-                listTile(
-                  icon: Icons.dns_outlined,
-                  title: 'ID/Relay Server',
-                  onTap: () => showServerSettings(gFFI.dialogManager, setState),
-                ),
+                Obx(() {
+                  final canEditServer = BzwAuthController.to.isAdmin;
+                  return Tooltip(
+                    message: canEditServer ? '' : '仅管理员登录后可修改',
+                    child: listTile(
+                      icon: Icons.dns_outlined,
+                      title: 'ID/Relay Server',
+                      enabled: canEditServer,
+                      trailing: canEditServer
+                          ? null
+                          : Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.lock_outline_rounded,
+                                  size: 15,
+                                  color: Theme.of(context).disabledColor,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '仅管理员可修改',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Theme.of(context).disabledColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                      onTap: canEditServer
+                          ? () => showServerSettings(
+                              gFFI.dialogManager, setState)
+                          : null,
+                    ),
+                  );
+                }),
               if (!hideProxy && !hideServer) divider,
               if (!hideProxy)
                 listTile(
